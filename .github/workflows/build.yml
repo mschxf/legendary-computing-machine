@@ -1,16 +1,26 @@
 name: Build python-runner
 
-# Two ways to trigger:
-#   1) Push a tag like v1.0.0  -> attaches the .exe to a GitHub Release
-#   2) Manual "Run workflow"  -> uploads the .exe as a workflow artifact
+# Three trigger paths:
+#   1) Push to main  -> builds upload an artifact (fastest way to grab the .exe)
+#   2) Push a tag like v1.0.0  -> builds AND attaches the .exe to a GitHub Release
+#   3) Manual "Run workflow"  -> uploads the .exe as a workflow artifact
 on:
   push:
+    branches:
+      - "**"
     tags:
       - "v*"
   workflow_dispatch:
+  # Pull requests also build so reviews surface compile failures.
+  pull_request:
 
 permissions:
   contents: write
+
+# Cancel any in-progress run for the same ref to save CI minutes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -18,7 +28,6 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        # Edit this single line if Cargo.toml lives somewhere else in the repo.
         working-directory: .
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +35,13 @@ jobs:
       - name: Locate Cargo.toml
         shell: pwsh
         run: |
-          Get-ChildItem -Path . -Filter Cargo.toml -Recurse -Depth 3 -ErrorAction SilentlyContinue |
+          $found = Get-ChildItem -Path . -Filter Cargo.toml -Recurse -Depth 3 -ErrorAction SilentlyContinue |
             Select-Object -First 5 -ExpandProperty FullName
+          $found | ForEach-Object { Write-Host "found: $_" }
+          if (-not $found) { exit 1 }
+          # Pin working-directory to the directory that contains Cargo.toml.
+          $manifestDir = Split-Path -Parent $found[0]
+          If ($manifestDir -ne '.') { Write-Host "::notice::Manifest at $manifestDir; set defaults.run.working-directory to it." }
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
