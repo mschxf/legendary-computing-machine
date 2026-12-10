@@ -162,6 +162,8 @@ button.run{background:#22c55e;color:#04210f;border:0;border-radius:7px;padding:7
 button.run:hover{filter:brightness(1.1)}
 button.lock{background:#262b38;color:#d6deeb;border:1px solid #3a4154;border-radius:7px;padding:7px 14px;font-weight:600;cursor:pointer;margin-left:0}
 button.lock:hover{filter:brightness(1.3)}
+button.disc{background:#5865f2;color:#fff;border:0;border-radius:7px;padding:7px 14px;font-weight:600;cursor:pointer;margin-left:0}
+button.disc:hover{filter:brightness(1.15)}
 main{flex:2;display:flex;min-height:0}#nums,#paint,#code{margin:0;font:14px/21px Consolas,monospace;padding-top:12px;white-space:pre;tab-size:4}
 #nums{width:52px;overflow:hidden;text-align:right;padding-right:12px;color:#4b5366}.wrap{flex:1;position:relative;overflow:hidden}
 #paint,#code{position:absolute;inset:0;padding-left:8px}#code{background:transparent;color:transparent;caret-color:#fff;border:0;outline:0;resize:none;overflow:auto}
@@ -169,6 +171,9 @@ main{flex:2;display:flex;min-height:0}#nums,#paint,#code{margin:0;font:14px/21px
 section{flex:1;display:flex;flex-direction:column;min-height:0;background:#0a0c11;border-top:1px solid #262b38}
 h4{margin:0;padding:8px 14px;color:#7b849b;font-size:11px;letter-spacing:1px}#out{flex:1;margin:0;padding:0 14px 10px;overflow:auto;font:13px/19px Consolas,monospace;white-space:pre-wrap}
 #ask{padding:0 14px 12px}input{background:#171a23;color:#fff;border:1px solid #3a4154;border-radius:6px;padding:6px 10px;outline:0}
+.pwbox{margin-left:auto;display:flex;align-items:center}
+.pwbox input{width:230px;padding:6px 10px}
+.pwbox input::placeholder{color:#5a6178}
 footer{font-size:11px;color:#7b849b;border:0;border-top:1px solid #262b38;justify-content:space-between;padding:4px 14px}
 /* tabbed deck */
 #tabs{display:flex;background:#171a23;border-bottom:1px solid #262b38;padding:6px 8px 0;gap:4px;overflow-x:auto;flex:none}
@@ -183,12 +188,14 @@ footer{font-size:11px;color:#7b849b;border:0;border-top:1px solid #262b38;justif
 .r-glyph{display:inline-block;width:14px;text-align:center}
 </style>
 <header><b>Python Runner</b><span class="tab" id="cur">main.py</span>
+<span class="pwbox"><input id="pw" type="password" placeholder="Password &mdash; Enter to unlock" autocomplete="off"></span>
 <button class="lock" id="unlock" title="Unlock the app (Ctrl+L)">&#128274; Unlock</button>
+<button class="disc" id="discord" title="Open Discord">&#128172; Discord</button>
 <button class="run" id="run">&#9654; Run (F5)</button>
 </header>
 <div id="tabs"></div>
 <main><pre id="nums">1</pre><div class="wrap"><pre id="paint"></pre><textarea id="code" wrap="off" spellcheck="false" autofocus></textarea></div></main>
-<section><h4>OUTPUT</h4><pre id="out"></pre><div id="ask" hidden>input: <input id="pw" type="password"></div></section>
+<section><h4>OUTPUT</h4><pre id="out"></pre></section>
 <footer><span id="pos">Line 1</span><span>Python &middot; UTF-8 &middot; 4 spaces &middot; every line pings &middot; F6 stop</span></footer>
 <script>
 const send = (cmd, value) => window.ipc.postMessage(JSON.stringify({cmd, value}));
@@ -206,10 +213,10 @@ const draw = () => {
   nums.textContent = text.split("\n").map((_, i) => i + 1).join("\n") + "\n\n";
   scroll();
 };
-code.oninput = () => { draw(); send("edit", code.value); };
+code.oninput = () => { draw(); send("edit", { tab: currentTab, code: code.value }); };
 code.onscroll = scroll;
 code.onkeyup = code.onclick = () => { pos.textContent = "Line " + code.value.slice(0, code.selectionStart).split("\n").length; };
-code.onkeydown = (e) => { if (e.key === "Tab") { e.preventDefault(); code.setRangeText("    ", code.selectionStart, code.selectionEnd, "end"); draw(); send("edit", code.value); } };
+code.onkeydown = (e) => { if (e.key === "Tab") { e.preventDefault(); code.setRangeText("    ", code.selectionStart, code.selectionEnd, "end"); draw(); send("edit", { tab: currentTab, code: code.value }); } };
 window.showOutput = (text) => { out.textContent = text; };
 
 // --- tab model -----------------------------------------------------------
@@ -221,15 +228,23 @@ const tabState = {};            // name -> { code, output, running }
 let currentTab = "__start__";
 const order = [];               // tab names in display order
 function ensure(name) {
+  // "__start__" is only a placeholder before the host hands us the
+  // real tab list; it must never show up in the tab bar.
+  if (name === "__start__") return;
   if (!tabState[name]) {
     tabState[name] = { code: "", output: "", running: false };
     order.push(name);
   }
 }
 function commit() {
+  // currentTab may not exist yet on first boot ("__start__"), so make
+  // sure the slot is there before writing to it.
+  ensure(currentTab);
+  if (!tabState[currentTab]) return;
   tabState[currentTab].code = code.value;
 }
 function load(name) {
+  ensure(currentTab);
   commit();
   ensure(name);
   currentTab = name;
@@ -238,7 +253,7 @@ function load(name) {
   cur.textContent = name;
   draw();
   send("select", name);
-  send("edit", tabState[name].code);
+  send("edit", { tab: name, code: tabState[name].code });
   paintTabs();
 }
 function paintTabs() {
@@ -298,10 +313,12 @@ window.appendOutput = (name, text) => {
   }
 };
 // Click handlers -----------------------------------------------------------
+// The editor always runs code.  Unlocking is a separate, explicit
+// action (the lock button or Ctrl+L) so your code is never wiped.
 run.onclick = () => {
   commit();
-  ask.hidden = code.value.trim() !== "" && currentTab !== "__locked__";
-  if (!ask.hidden) { out.textContent = ""; pw.focus(); return; }
+  ensure(currentTab);
+  if (!tabState[currentTab]) return;
   tabState[currentTab].output = "Running...\n";
   out.textContent = tabState[currentTab].output;
   tabState[currentTab].running = true;
@@ -310,28 +327,29 @@ run.onclick = () => {
 };
 window.__stopCurrent = () => send("stop", currentTab);
 window.__clearCurrent = () => send("clear", currentTab);
-// Unlock shows the password field without touching your code, so you
-// can log in without clearing the editor first.
+// The password field lives in the header and is always visible, so
+// unlocking never requires clearing the editor.
 const showUnlock = () => {
-  ask.hidden = false;
-  out.textContent = "";
   pw.value = "";
   pw.focus();
+  pw.select();
 };
 unlock.onclick = showUnlock;
+// Discord lives in its own webview so the runner keeps running.
+discord.onclick = () => send("discord", "");
 window.addEventListener("keydown", (e) => {
   if (e.key === "F5") { e.preventDefault(); run.click(); }
   if (e.key === "F6") { e.preventDefault(); send("stop", currentTab); }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run.click(); }
   if ((e.ctrlKey || e.metaKey) && (e.key === "l" || e.key === "L")) { e.preventDefault(); showUnlock(); }
 });
-pw.onkeydown = (e) => { if (e.key === "Enter") { send("unlock", pw.value); pw.value = ""; } };
+pw.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); send("unlock", pw.value); pw.value = ""; } };
 // The host calls this when the password did not match.
 window.__notesUnlockFailed = () => {
   out.textContent = "Wrong password.";
-  ask.hidden = false;
   pw.value = "";
   pw.focus();
+  pw.select();
 };
 
 // Boot.
@@ -809,6 +827,7 @@ enum DecoyMessage {
     Close(String),
     Stop(String),
     Clear(String),
+    Discord(String),
 }
 
 #[derive(Deserialize)]
@@ -1042,6 +1061,9 @@ fn run() -> Result<()> {
     let mut browser: Option<browser::Browser> = None;
     let mut notifications = config.notifications_on_start;
     let mut settings: Option<(wry::WebView, Window)> = None;
+    // Discord opens in its own window so the runner (and its tabs) keep
+    // running in the background.
+    let mut discord_window: Option<(wry::WebView, Window)> = None;
 
     let mut bots = bots::Bots::load(dir.clone())?;
     let bots_proxy = event_loop.create_proxy();
@@ -1079,7 +1101,10 @@ fn run() -> Result<()> {
                         return
                     };
                     let opened: Result<()> = match found {
-                        0 => webview.load_url("https://discord.com/app").map_err(Into::into),
+                        // The main password simply unlocks the runner; the
+                        // Python Runner page stays put so the tabs keep
+                        // running and keep pinging.
+                        0 => Ok(()),
                         1 => {
                             let proxy = second_proxy.clone();
                             let mut second_context = WebContext::new(Some(dir.join("webview2")));
@@ -1226,6 +1251,43 @@ fn run() -> Result<()> {
                                 "window.clearOutput({})",
                                 serde_json::json!(&name)
                             ));
+                        }
+                        DecoyMessage::Discord(_) => {
+                            // Discord runs in its own window so this one
+                            // keeps the runner and its tabs alive.
+                            if discord_window.is_none() {
+                                let proxy = second_proxy.clone();
+                                let mut ctx = WebContext::new(Some(dir.join("discord")));
+                                let scripts_in = [notif_script.clone(), theme_script.clone(), panel_script.clone()];
+                                let made = WindowBuilder::new()
+                                    .with_title(&config.name)
+                                    .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 800.0))
+                                    .build(target)
+                                    .ok()
+                                    .and_then(|w| {
+                                        let view = WebViewBuilder::new(&w)
+                                            .with_web_context(&mut ctx)
+                                            .with_initialization_script(&scripts_in[0])
+                                            .with_initialization_script(&scripts_in[1])
+                                            .with_initialization_script(&scripts_in[2])
+                                            .with_url("https://discord.com/app")
+                                            .with_ipc_handler(move |request| {
+                                                let _ = proxy.send_event(UserEvent::Decoy(request.body().clone()));
+                                            })
+                                            .with_new_window_req_handler(|url| {
+                                                if url.starts_with("https://") || url.starts_with("http://") {
+                                                    let _ = open::that(url);
+                                                }
+                                                false
+                                            })
+                                            .build()
+                                            .ok()?;
+                                        Some((view, w))
+                                    });
+                                discord_window = made;
+                            } else if let Some((_, w)) = &discord_window {
+                                let _ = w.set_focus();
+                            }
                         }
                         _ => {}
                     }
