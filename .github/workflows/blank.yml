@@ -1,5 +1,8 @@
 name: Build python-runner
 
+# Two ways to trigger:
+#   1) Push a tag like v1.0.0  -> attaches the .exe to a GitHub Release
+#   2) Manual "Run workflow"  -> uploads the .exe as a workflow artifact
 on:
   push:
     tags:
@@ -38,11 +41,13 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
-      - name: Stage artifact
+      - name: Locate binary
         shell: pwsh
         run: |
+          $exe = Get-Item target/release/python-runner.exe -ErrorAction Stop
+          Write-Host "Built: $($exe.FullName) ($([math]::Round($exe.Length/1MB,2)) MB)"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/python-runner.exe dist/python-runner.exe -Force
+          Copy-Item $exe.FullName dist/python-runner.exe -Force
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
