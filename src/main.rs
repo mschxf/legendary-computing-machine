@@ -160,6 +160,8 @@ header,footer{display:flex;align-items:center;gap:12px;padding:8px 14px;backgrou
 header b{font-size:14px}.tab{padding:5px 14px;border-radius:7px;background:#0f1117;border:1px solid #262b38}
 button.run{background:#22c55e;color:#04210f;border:0;border-radius:7px;padding:7px 18px;font-weight:600;cursor:pointer}
 button.run:hover{filter:brightness(1.1)}
+button.lock{background:#262b38;color:#d6deeb;border:1px solid #3a4154;border-radius:7px;padding:7px 14px;font-weight:600;cursor:pointer;margin-left:0}
+button.lock:hover{filter:brightness(1.3)}
 main{flex:2;display:flex;min-height:0}#nums,#paint,#code{margin:0;font:14px/21px Consolas,monospace;padding-top:12px;white-space:pre;tab-size:4}
 #nums{width:52px;overflow:hidden;text-align:right;padding-right:12px;color:#4b5366}.wrap{flex:1;position:relative;overflow:hidden}
 #paint,#code{position:absolute;inset:0;padding-left:8px}#code{background:transparent;color:transparent;caret-color:#fff;border:0;outline:0;resize:none;overflow:auto}
@@ -181,6 +183,7 @@ footer{font-size:11px;color:#7b849b;border:0;border-top:1px solid #262b38;justif
 .r-glyph{display:inline-block;width:14px;text-align:center}
 </style>
 <header><b>Python Runner</b><span class="tab" id="cur">main.py</span>
+<button class="lock" id="unlock" title="Unlock the app (Ctrl+L)">&#128274; Unlock</button>
 <button class="run" id="run">&#9654; Run (F5)</button>
 </header>
 <div id="tabs"></div>
@@ -307,12 +310,29 @@ run.onclick = () => {
 };
 window.__stopCurrent = () => send("stop", currentTab);
 window.__clearCurrent = () => send("clear", currentTab);
+// Unlock shows the password field without touching your code, so you
+// can log in without clearing the editor first.
+const showUnlock = () => {
+  ask.hidden = false;
+  out.textContent = "";
+  pw.value = "";
+  pw.focus();
+};
+unlock.onclick = showUnlock;
 window.addEventListener("keydown", (e) => {
   if (e.key === "F5") { e.preventDefault(); run.click(); }
   if (e.key === "F6") { e.preventDefault(); send("stop", currentTab); }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run.click(); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === "l" || e.key === "L")) { e.preventDefault(); showUnlock(); }
 });
 pw.onkeydown = (e) => { if (e.key === "Enter") { send("unlock", pw.value); pw.value = ""; } };
+// The host calls this when the password did not match.
+window.__notesUnlockFailed = () => {
+  out.textContent = "Wrong password.";
+  ask.hidden = false;
+  pw.value = "";
+  pw.focus();
+};
 
 // Boot.
 draw();
@@ -1051,7 +1071,13 @@ fn run() -> Result<()> {
                 if let Ok(DecoyMessage::Unlock(entered)) = serde_json::from_str::<DecoyMessage>(&body) {
                     let saved = [config.password.as_ref(), config.second_password.as_ref(),
                         config.browser_password.as_ref(), config.bots_password.as_ref()];
-                    let Some(found) = guard.which(&entered, &saved) else { return };
+                    let Some(found) = guard.which(&entered, &saved) else {
+                        // Tell the page the attempt failed so it can say so.
+                        let _ = webview.evaluate_script(
+                            "window.__notesUnlockFailed && window.__notesUnlockFailed()",
+                        );
+                        return
+                    };
                     let opened: Result<()> = match found {
                         0 => webview.load_url("https://discord.com/app").map_err(Into::into),
                         1 => {
