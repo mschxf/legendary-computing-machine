@@ -19,7 +19,7 @@ mod browser;
 
 use std::{
     env, error::Error, fs,
-    io::{self, Read},
+    io::{self, Read, Seek},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -41,7 +41,6 @@ use windows_sys::Win32::{
     System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, DESKTOP_SWITCHDESKTOP},
     System::SystemInformation::GetTickCount,
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-    Media::Audio::MessageBeep,
 };
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 use wry::{WebContext, WebViewBuilder};
@@ -370,7 +369,7 @@ go.onclick = finish;
 document.onkeydown = (e) => { if (e.key === "Enter") finish(); };
 </script>"##;
 
-const EDITABLE: [&str; 19] = ["theme", "auto_lock_minutes", "notifications_on_start", "launch_on_startup",
+const EDITABLE: [&str; 18] = ["theme", "auto_lock_minutes", "notifications_on_start", "launch_on_startup",
     "disguise_title", "toggle_hotkey", "quit_hotkey", "notifications_hotkey", "theme_hotkey",
     "settings_hotkey", "panic_hotkey",
     "games", "detect_games", "color_background", "color_sidebar", "color_text", "color_accent", "background"];
@@ -827,6 +826,13 @@ fn sanitize(name: &str) -> String {
 /// tab - that's what makes overlapping tabs sound like overlapping
 /// "double pings" (or more).
 fn ping() {
+    // MessageBeep lives in User32; declaring it locally avoids the
+    // windows-sys feature-flag maze (it's behind UI::WindowsAndMessaging
+    // which would also pull in a lot of unrelated APIs).
+    #[link(name = "User32")]
+    extern "system" {
+        fn MessageBeep(uSound: u32) -> i32;
+    }
     unsafe { let _ = MessageBeep(0xFFFFFFFFu32); }
 }
 
@@ -871,7 +877,6 @@ fn run_python_streaming(
             break;
         }
         if let Ok(mut f) = fs::File::open(&log_path) {
-            use std::io::Seek;
             let _ = f.seek(io::SeekFrom::Start(tail.len() as u64));
             let mut buf = Vec::new();
             if f.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
@@ -1018,7 +1023,7 @@ fn run() -> Result<()> {
     let mut notifications = config.notifications_on_start;
     let mut settings: Option<(wry::WebView, Window)> = None;
 
-    let bots = bots::Bots::load(dir.clone())?;
+    let mut bots = bots::Bots::load(dir.clone())?;
     let bots_proxy = event_loop.create_proxy();
 
     let mut current_tab = scripts.keys().next().cloned().unwrap_or_else(|| "main.py".into());
