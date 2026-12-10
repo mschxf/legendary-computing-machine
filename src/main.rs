@@ -492,7 +492,7 @@ const THEME_SCRIPT: &str = r#"(() => {
   window.__notesTheme = (css) => { sheet.replaceSync(css); saved.setItem("notesTheme", css); };
 })();"#;
 
-const PANEL_SCRIPT: &str = r##"(() => {
+const PANEL_SCRIPT: &str = r###"(() => {
   if (!window.__standalone && location.hostname !== "discord.com") return;
   const store = window.__standalone ? { getItem: () => null, setItem() {} } : window.sessionStorage;
   let state = JSON.parse(store.getItem("notesState") ?? "null") ?? __START__;
@@ -621,7 +621,7 @@ const PANEL_SCRIPT: &str = r##"(() => {
       logout.before(box);
     }, 200);
   }).observe(document, { childList: true, subtree: true });
-})();"#;
+})();"###;
 
 fn palette(main: &str, side: &str, text: &str, accent: &str) -> String {
     format!(
