@@ -1,0 +1,9 @@
+# Cargo build artefacts
+target/
+dist/
+
+# Local configs / runtime data
+*.log
+*.tmp
+__pycache__/
+**/__pycache__/
