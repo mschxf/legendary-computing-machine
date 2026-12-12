@@ -1,9 +1,9 @@
-name: Build python-runner
+name: Build Dayflow
 
-# Three trigger paths:
-#   1) Push to main  -> builds upload an artifact (fastest way to grab the .exe)
-#   2) Push a tag like v1.0.0  -> builds AND attaches the .exe to a GitHub Release
-#   3) Manual "Run workflow"  -> uploads the .exe as a workflow artifact
+# Triggers:
+#   1) Push to any branch  -> builds upload an artifact
+#   2) Push a tag like v0.3.0 -> builds AND attaches the .exe to a GitHub Release
+#   3) Manual "Run workflow" -> uploads the .exe as a workflow artifact
 on:
   push:
     branches:
@@ -11,13 +11,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-  # Pull requests also build so reviews surface compile failures.
   pull_request:
 
 permissions:
   contents: write
 
-# Cancel any in-progress run for the same ref to save CI minutes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -25,23 +23,9 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: .
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - name: Locate Cargo.toml
-        shell: pwsh
-        run: |
-          $found = Get-ChildItem -Path . -Filter Cargo.toml -Recurse -Depth 3 -ErrorAction SilentlyContinue |
-            Select-Object -First 5 -ExpandProperty FullName
-          $found | ForEach-Object { Write-Host "found: $_" }
-          if (-not $found) { exit 1 }
-          # Pin working-directory to the directory that contains Cargo.toml.
-          $manifestDir = Split-Path -Parent $found[0]
-          If ($manifestDir -ne '.') { Write-Host "::notice::Manifest at $manifestDir; set defaults.run.working-directory to it." }
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -55,33 +39,43 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
       - name: Install MSVC build tools
         uses: ilammy/msvc-dev-cmd@v1
 
+      # Compile check first so failures name the actual lint/error.
+      - name: Check (all targets)
+        run: cargo check --all-targets --locked
+
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Locate binary
         shell: pwsh
         run: |
-          $exe = Get-Item target/release/python-runner.exe -ErrorAction Stop
+          $exe = Get-Item target/release/dayflow.exe -ErrorAction Stop
           Write-Host "Built: $($exe.FullName) ($([math]::Round($exe.Length/1MB,2)) MB)"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item $exe.FullName dist/python-runner.exe -Force
+          Copy-Item $exe.FullName dist/dayflow.exe -Force
+          Copy-Item README.md dist/README.md -Force
+
+      - name: Zip distribution
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/dayflow.exe, dist/README.md -DestinationPath dist/dayflow-windows-x64.zip -Force
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: python-runner-windows-x64
-          path: dist/python-runner.exe
+          name: dayflow-windows-x64
+          path: dist/dayflow-windows-x64.zip
           if-no-files-found: error
 
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/python-runner.exe
+          files: dist/dayflow-windows-x64.zip

@@ -1,9 +1,9 @@
-# Cargo build artefacts
+﻿# Cargo build artefacts
 target/
 dist/
 
 # Local configs / runtime data
 *.log
 *.tmp
-__pycache__/
+*.db
 **/__pycache__/

@@ -1,34 +1,24 @@
 [package]
-name = "python-runner"
-version = "0.1.0"
+name = "dayflow"
+version = "0.3.0"
 edition = "2021"
+description = "A free, local-first personal productivity workspace"
+authors = ["Dayflow"]
 
 [dependencies]
-tao = "0.30"
-wry = { version = "0.45", features = ["devtools"] }
-global-hotkey = "0.6"
-tray-icon = "0.17"
-tinyfiledialogs = "3.9"
+eframe = "0.31.1"
+chrono = { version = "0.4", features = ["clock"] }
+directories = "6"
+rusqlite = { version = "0.33", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-pbkdf2 = { version = "0.12", features = ["hmac"] }
-sha2 = "0.10"
-getrandom = { version = "0.2", features = ["std"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
-winreg = "0.52"
-open = "5"
-base64 = "0.22"
-windows-sys = { version = "0.59", features = [
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_System_SystemInformation",
-    "Win32_System_StationsAndDesktops",
-    "Win32_System_Threading",
-    "Win32_Media_Audio",
-    "Win32_Foundation",
-    "Win32_System_JobObjects",
-    "Win32_Security",
-] }
+uuid = { version = "0.8", features = ["v4"] }
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+winrt-notification = "0.5"
 
 [profile.release]
-lto = true
+lto = "thin"
 strip = true
