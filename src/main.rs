@@ -44,6 +44,7 @@ use windows_sys::Win32::{
 };
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 use wry::{WebContext, WebViewBuilder};
+use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -74,6 +75,7 @@ struct Config {
     panic_hotkey: String,
     detect_games: bool,
     games: String,
+    rich_presence: bool,
     color_background: String,
     color_sidebar: String,
     color_text: String,
@@ -106,6 +108,7 @@ impl Default for Config {
             panic_hotkey: "ctrl+alt+p".into(),
             detect_games: false,
             games: "RobloxPlayerBeta.exe=Roblox; FortniteClient-Win64-Shipping.exe=Fortnite; javaw.exe=Minecraft".into(),
+            rich_presence: true,
             color_background: "#1e1740".into(),
             color_sidebar: "#17112e".into(),
             color_text: "#e9e5ff".into(),
@@ -145,6 +148,73 @@ const NOTIFY_SCRIPT: &str = r#"(() => {
 
 fn title(name: &str, notifications: bool) -> String {
     format!("{name} (notifications {})", if notifications { "on" } else { "off" })
+}
+
+/// Discord Rich Presence — same client id and assets as the original
+/// QuietCord build (`1576483055718371458`, large image `1000009880`).
+///
+/// If `detect_games` is on we scan `tasklist` every iteration and
+/// advertise whatever in the user's list is running.  Otherwise we
+/// just show "Using the app" so Discord always sees something.
+fn running_game(games: &[(String, String)]) -> Option<&str> {
+    let out = Command::new("tasklist")
+        .args(["/FO", "CSV", "/NH"])
+        .output()
+        .ok()?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for (exe, name) in games {
+        if stdout.to_ascii_lowercase().contains(&exe.to_ascii_lowercase()) {
+            return Some(name.as_str());
+        }
+    }
+    None
+}
+
+fn start_presence(config: &Config) {
+    if !config.rich_presence { return; }
+    let games: Vec<(String, String)> = config.games
+        .split(';')
+        .filter_map(|p| {
+            let (exe, name) = p.trim().split_once('=')?;
+            if exe.is_empty() || name.is_empty() { None } else { Some((exe.trim().into(), name.trim().into())) }
+        })
+        .collect();
+    let detect = config.detect_games;
+    let client_id = "1576483055718371458";
+    thread::spawn(move || {
+        let mut client = DiscordIpcClient::new(client_id);
+        let mut connected = false;
+        loop {
+            if !connected {
+                if client.connect().is_ok() {
+                    connected = true;
+                } else {
+                    thread::sleep(Duration::from_secs(15));
+                    continue;
+                }
+            }
+            let details = if detect {
+                running_game(&games).map(|n| format!("Playing {n}")).unwrap_or_else(|| "Using the app".into())
+            } else {
+                "Using the app".into()
+            };
+            let payload = activity::Activity::new()
+                .details(&details)
+                .assets(activity::Assets::new()
+                    .large_image("1000009880")
+                    .large_text("Using the app")
+                    .small_image("1000009880")
+                    .small_text("Level 10"));
+            if client.set_activity(payload).is_err() {
+                connected = false;
+                let _ = client.close();
+                client = DiscordIpcClient::new(client_id);
+                thread::sleep(Duration::from_secs(15));
+            } else {
+                thread::sleep(Duration::from_secs(15));
+            }
+        }
+    });
 }
 
 /// The Python Runner disguise:
@@ -407,10 +477,10 @@ go.onclick = finish;
 document.onkeydown = (e) => { if (e.key === "Enter") finish(); };
 </script>"##;
 
-const EDITABLE: [&str; 18] = ["theme", "auto_lock_minutes", "notifications_on_start", "launch_on_startup",
+const EDITABLE: [&str; 19] = ["theme", "auto_lock_minutes", "notifications_on_start", "launch_on_startup",
     "disguise_title", "toggle_hotkey", "quit_hotkey", "notifications_hotkey", "theme_hotkey",
     "settings_hotkey", "panic_hotkey",
-    "games", "detect_games", "color_background", "color_sidebar", "color_text", "color_accent", "background"];
+    "games", "detect_games", "rich_presence", "color_background", "color_sidebar", "color_text", "color_accent", "background"];
 
 /// Failed password attempts: five misses pause all attempts for a minute.
 #[derive(Default)]
@@ -544,7 +614,7 @@ const PANEL_SCRIPT: &str = r###"(() => {
   };
   const tabs = {
     Appearance: ["theme", "color_background", "color_sidebar", "color_text", "color_accent", "background"],
-    Presence: ["detect_games", "games"],
+    Presence: ["rich_presence", "detect_games", "games"],
     General: ["auto_lock_minutes", "notifications_on_start", "launch_on_startup", "disguise_title"],
     Hotkeys: ["toggle_hotkey", "quit_hotkey", "panic_hotkey", "notifications_hotkey", "theme_hotkey", "settings_hotkey"],
     Security: [],
@@ -1156,6 +1226,10 @@ fn run() -> Result<()> {
                                 window.set_title(if profile == 2 { "Browser" } else { "Bots" });
                             } else {
                                 window.set_title(&title(&config.name, notifications));
+                                // Start Discord Rich Presence.  Runs in a
+                                // background thread; ignores browser/bots
+                                // profiles.
+                                start_presence(&config);
                             }
                         }
                         Err(e) => {
