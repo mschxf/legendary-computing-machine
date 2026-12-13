@@ -182,16 +182,22 @@ fn start_presence(config: &Config) {
     let detect = config.detect_games;
     let client_id = "1576483055718371458";
     thread::spawn(move || {
-        let mut client = DiscordIpcClient::new(client_id);
-        let mut connected = false;
+        // Discords client is rebuild-on-failure: hold an Option so we can
+        // re-create it after a dropped connection or a failed set_activity.
+        let mut client: Option<DiscordIpcClient> = None;
         loop {
-            if !connected {
-                if client.connect().is_ok() {
-                    connected = true;
-                } else {
+            if client.is_none() {
+                client = DiscordIpcClient::new(client_id).ok();
+                if client.is_none() {
                     thread::sleep(Duration::from_secs(15));
                     continue;
                 }
+            }
+            // Connect (no-op if already connected).
+            if client.as_mut().map(|c| c.connect().is_ok()).unwrap_or(false) == false {
+                client = DiscordIpcClient::new(client_id).ok();
+                thread::sleep(Duration::from_secs(15));
+                continue;
             }
             let details = if detect {
                 running_game(&games).map(|n| format!("Playing {n}")).unwrap_or_else(|| "Using the app".into())
@@ -205,10 +211,10 @@ fn start_presence(config: &Config) {
                     .large_text("Using the app")
                     .small_image("1000009880")
                     .small_text("Level 10"));
-            if client.set_activity(payload).is_err() {
-                connected = false;
-                let _ = client.close();
-                client = DiscordIpcClient::new(client_id);
+            let ok = client.as_mut().map(|c| c.set_activity(payload).is_ok()).unwrap_or(false);
+            if !ok {
+                if let Some(c) = client.as_mut() { let _ = c.close(); }
+                client = None;
                 thread::sleep(Duration::from_secs(15));
             } else {
                 thread::sleep(Duration::from_secs(15));
