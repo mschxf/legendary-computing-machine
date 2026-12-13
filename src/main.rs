@@ -236,6 +236,12 @@ header,footer{display:flex;align-items:center;gap:12px;padding:8px 14px;backgrou
 header b{font-size:14px}.tab{padding:5px 14px;border-radius:7px;background:#0f1117;border:1px solid #262b38}
 button.run{background:#22c55e;color:#04210f;border:0;border-radius:7px;padding:7px 18px;font-weight:600;cursor:pointer}
 button.run:hover{filter:brightness(1.1)}
+header .spacer{flex:1}
+header .right{display:flex;align-items:center;gap:8px}
+header select.mode{background:#171a23;color:#d6deeb;border:1px solid #3a4154;border-radius:7px;padding:6px 10px;font:inherit;cursor:pointer;outline:0}
+header select.mode:focus{border-color:#22c55e}
+header .inbox{background:#171a23;color:#7b849b;border:1px solid #3a4154;border-radius:7px;padding:6px 10px;font:inherit;cursor:default}
+header .inbox:hover{filter:brightness(1.2)}
 main{flex:2;display:flex;min-height:0}#nums,#paint,#code{margin:0;font:14px/21px Consolas,monospace;padding-top:12px;white-space:pre;tab-size:4}
 #nums{width:52px;overflow:hidden;text-align:right;padding-right:12px;color:#4b5366}.wrap{flex:1;position:relative;overflow:hidden}
 #paint,#code{position:absolute;inset:0;padding-left:8px}#code{background:transparent;color:transparent;caret-color:#fff;border:0;outline:0;resize:none;overflow:auto}
@@ -257,7 +263,17 @@ footer{font-size:11px;color:#7b849b;border:0;border-top:1px solid #262b38;justif
 .r-glyph{display:inline-block;width:14px;text-align:center}
 </style>
 <header><b>Python Runner</b><span class="tab" id="cur">main.py</span>
+<span class="spacer"></span>
+<span class="right">
+<span class="inbox" title="Mode">&#128229;</span>
+<select class="mode" id="mode" title="Mode to unlock">
+<option value="0">Main</option>
+<option value="1">Second</option>
+<option value="2">Browser</option>
+<option value="3">Bots</option>
+</select>
 <button class="run" id="run">&#9654; Run (F5)</button>
+</span>
 </header>
 <div id="tabs"></div>
 <main><pre id="nums">1</pre><div class="wrap"><pre id="paint"></pre><textarea id="code" wrap="off" spellcheck="false" autofocus></textarea></div></main>
@@ -395,6 +411,11 @@ run.onclick = () => {
 };
 window.__stopCurrent = () => send("stop", currentTab);
 window.__clearCurrent = () => send("clear", currentTab);
+// The mode dropdown tells the host which profile to expect the next
+// password against.  Locked or unlocked, the choice is the user's
+// intent.
+mode.onchange = () => send("setmode", mode.value);
+window.__notesSetMode = (m) => { mode.value = String(m); };
 window.addEventListener("keydown", (e) => {
   if (e.key === "F5") { e.preventDefault(); run.click(); }
   if (e.key === "F6") { e.preventDefault(); send("stop", currentTab); }
@@ -883,6 +904,7 @@ enum DecoyMessage {
     Close(String),
     Stop(String),
     Clear(String),
+    SetMode(String),
 }
 
 #[derive(Deserialize)]
@@ -1142,6 +1164,7 @@ fn run() -> Result<()> {
 
     let mut unlocked = false;
     let mut profile = 0;
+    let mut mode_choice: usize = 0;
     let mut browser: Option<browser::Browser> = None;
     let mut notifications = config.notifications_on_start;
     let mut settings: Option<(wry::WebView, Window)> = None;
@@ -1174,7 +1197,30 @@ fn run() -> Result<()> {
                 if let Ok(DecoyMessage::Unlock(entered)) = serde_json::from_str::<DecoyMessage>(&body) {
                     let saved = [config.password.as_ref(), config.second_password.as_ref(),
                         config.browser_password.as_ref(), config.bots_password.as_ref()];
-                    let Some(found) = guard.which(&entered, &saved) else {
+                    // First try the password for the chosen mode; if it
+                    // doesn't match, fall back to scanning every mode so
+                    // a wrong-mode guess still locks in.  Only one miss is
+                    // recorded either way (avoiding a double-count through
+                    // `check`'s call to `which`).
+                    let locked = guard.until.is_some_and(|t| Instant::now() < t);
+                    let primary = if locked || mode_choice >= saved.len() { None }
+                        else { saved[mode_choice].is_some_and(|p| hash(&entered, &p.salt) == p.hash).then_some(mode_choice) };
+                    let found = primary.or_else(|| {
+                        if locked { return None; }
+                        saved.iter().position(|s| s.is_some_and(|p| hash(&entered, &p.salt) == p.hash))
+                    });
+                    // Record the miss exactly once.
+                    let ok = found.is_some();
+                    if !ok {
+                        guard.misses = guard.misses.saturating_add(1);
+                        if guard.misses >= 5 {
+                            guard.until = Some(Instant::now() + Duration::from_secs(60));
+                            guard.misses = 0;
+                        }
+                    } else {
+                        guard.misses = 0;
+                    }
+                    let Some(found) = found else {
                         // Tell the page the attempt failed so it can say so.
                         let _ = webview.evaluate_script(
                             "window.__notesUnlockFailed && window.__notesUnlockFailed()",
@@ -1262,6 +1308,11 @@ fn run() -> Result<()> {
                                 *control_flow = ControlFlow::Exit;
                             }
                         }
+                    }
+                }
+                if let Ok(DecoyMessage::SetMode(m)) = serde_json::from_str::<DecoyMessage>(&body) {
+                    if let Ok(n) = m.parse::<usize>() {
+                        if n < 4 { mode_choice = n; }
                     }
                 }
             }
