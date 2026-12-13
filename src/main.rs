@@ -204,13 +204,11 @@ fn start_presence(config: &Config) {
             } else {
                 "Using the app".into()
             };
-            let payload = activity::Activity::new()
-                .details(&details)
-                .assets(activity::Assets::new()
-                    .large_image("1000009880")
-                    .large_text("Using the app")
-                    .small_image("1000009880")
-                    .small_text("Level 10"));
+            // No assets — the original QuietCord ones aren't registered to
+            // this app anymore, and an invalid asset makes Discord silently
+            // drop the whole activity.  Sending just the details is enough
+            // to make "Playing Minecraft" appear (default app icon).
+            let payload = activity::Activity::new().details(&details);
             let ok = client.as_mut().map(|c| c.set_activity(payload).is_ok()).unwrap_or(false);
             if !ok {
                 if let Some(c) = client.as_mut() { let _ = c.close(); }
@@ -1508,12 +1506,23 @@ fn run() -> Result<()> {
         if let Some(theme) = apply_theme {
             if let Ok(css) = serde_json::to_string(&theme_css(&theme, &config, &dir)) {
                 let js = format!("window.__notesTheme && window.__notesTheme({css})");
-                if webview.evaluate_script(&js).is_ok() {
-                    config.theme = theme;
+                // Apply to whichever webview is visible.  The theme
+                // script only runs on discord.com, so calling it on the
+                // (hidden) runner is a no-op; calling on the Discord
+                // webview is what actually repaints Discord.
+                let targets: [&wry::WebView; 2] = [&webview, preload_discord.as_ref().unwrap_or(&webview)];
+                for target in targets {
+                    if target.evaluate_script(&js).is_ok() {
+                        config.theme = theme.clone();
+                        break;
+                    }
                 }
             }
             let js = format!("window.__notesState && window.__notesState({})", panel_state(&config));
-            let _ = webview.evaluate_script(&js);
+            let targets: [&wry::WebView; 2] = [&webview, preload_discord.as_ref().unwrap_or(&webview)];
+            for target in targets {
+                if target.evaluate_script(&js).is_ok() { break; }
+            }
             if let Ok(text) = serde_json::to_string_pretty(&config) {
                 let _ = fs::write(dir.join("config.json"), text);
             }
